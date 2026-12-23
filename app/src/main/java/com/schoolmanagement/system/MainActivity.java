@@ -1,4 +1,3 @@
-
 package com.schoolmanagement.system;
 
 import android.app.Activity;
@@ -16,7 +15,7 @@ import android.net.Uri;
 public class MainActivity extends Activity {
 
     private static final String APP_URL =
-            "https://script.google.com/macros/s/AKfycbxAOPIk76X9OkCljunjo7LlwtONWr5nvNywfHIZ6Emj1AnfeooJh2vCQXGFKuWeokI/exec";
+            "https://script.google.com/macros/s/AKfycbxol54-pS-fLkaqb1JmzhVGdDe80D34-5FK5jp3R8F79K9-SbZFTXNSvIJC3Z2Fp5Fvbw/exec";
 
     private WebView webView;
 
@@ -63,11 +62,11 @@ public class MainActivity extends Activity {
             }
         });
 
-        // পুরোনো পেজের Cache ও History পরিষ্কার
+        // Clear old page cache and history
         webView.clearCache(true);
         webView.clearHistory();
 
-        // পুরোনো WebView state Restore না করে নতুন URL খুলবে
+        // Open the current deployed Web App URL
         webView.loadUrl(APP_URL);
     }
 
