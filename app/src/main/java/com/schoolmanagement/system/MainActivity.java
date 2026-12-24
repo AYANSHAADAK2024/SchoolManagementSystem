@@ -11,6 +11,7 @@ import android.webkit.WebViewClient;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.widget.Toast;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 
@@ -24,6 +25,13 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private volatile String pendingAutoFillJson = "";
+    private volatile String pendingAutoFillHost = "";
+    private boolean visualMappingActive = false;
+    private String visualTargetHost = "";
+    private String visualTargetUrl = "";
+    private JSONArray visualSources = new JSONArray();
+    private JSONArray visualMappings = new JSONArray();
+    private JSONArray pendingVisualResult = null;
 
     private class AutoFillBridge {
         @JavascriptInterface
@@ -60,6 +68,131 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+
+        @JavascriptInterface
+        public void prepareAutoFillForSite(String json, String targetUrl) {
+            runOnUiThread(() -> {
+                if (!isTrustedAppPage()) return;
+                try {
+                    Uri target = Uri.parse(targetUrl);
+                    String scheme = target.getScheme() == null ? "" : target.getScheme().toLowerCase();
+                    String host = target.getHost() == null ? "" : target.getHost().toLowerCase();
+                    if (!"https".equals(scheme) || host.isEmpty()
+                            || host.equals("script.google.com")
+                            || host.endsWith(".googleusercontent.com")) {
+                        throw new IllegalArgumentException("Invalid target");
+                    }
+                    JSONArray arr = new JSONArray(json);
+                    if (arr.length() > 200) throw new IllegalArgumentException("Too many fields");
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject item = arr.getJSONObject(i);
+                        String selector = item.optString("selector", "").trim();
+                        if (selector.isEmpty() || selector.length() > 500) {
+                            throw new IllegalArgumentException("Invalid selector");
+                        }
+                    }
+                    pendingAutoFillJson = arr.toString();
+                    pendingAutoFillHost = host;
+                    Toast.makeText(MainActivity.this,
+                            "AutoFill প্রস্তুত হয়েছে। নির্দিষ্ট Website খুললে তথ্য বসবে।",
+                            Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                    pendingAutoFillJson = "";
+                    pendingAutoFillHost = "";
+                    Toast.makeText(MainActivity.this,
+                            "AutoFill Mapping বা Website URL সঠিক নয়",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void startVisualMapping(String targetUrl, String sourcesJson) {
+            runOnUiThread(() -> {
+                if (!isTrustedAppPage()) return;
+                try {
+                    Uri target = Uri.parse(targetUrl);
+                    String scheme = target.getScheme() == null ? "" : target.getScheme().toLowerCase();
+                    String host = target.getHost() == null ? "" : target.getHost().toLowerCase();
+                    if (!"https".equals(scheme) || host.isEmpty()
+                            || host.equals("script.google.com")
+                            || host.endsWith(".googleusercontent.com")) {
+                        Toast.makeText(MainActivity.this,
+                                "একটি বৈধ HTTPS Website URL দিন", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    JSONArray src = new JSONArray(sourcesJson);
+                    if (src.length() == 0 || src.length() > 200) {
+                        throw new IllegalArgumentException("Invalid sources");
+                    }
+                    visualSources = src;
+                    visualMappings = new JSONArray();
+                    visualTargetHost = host;
+                    visualTargetUrl = targetUrl;
+                    visualMappingActive = true;
+                    pendingVisualResult = null;
+                    webView.loadUrl(targetUrl);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this,
+                            "Visual Mapping শুরু করা যায়নি। Website URL ও Source পরীক্ষা করুন।",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void saveVisualMapping(String selector, String source, String fieldType) {
+            runOnUiThread(() -> {
+                if (!isVisualTargetPage()) return;
+                try {
+                    String safeSelector = selector == null ? "" : selector.trim();
+                    String safeSource = source == null ? "" : source.trim();
+                    String safeType = fieldType == null ? "text" : fieldType.trim().toLowerCase();
+                    if (safeSelector.isEmpty() || safeSelector.length() > 500 || safeSource.isEmpty()) return;
+
+                    boolean allowedSource = false;
+                    for (int i = 0; i < visualSources.length(); i++) {
+                        JSONObject s = visualSources.optJSONObject(i);
+                        if (s != null && safeSource.equals(s.optString("value"))) {
+                            allowedSource = true;
+                            break;
+                        }
+                    }
+                    if (!allowedSource) return;
+
+                    JSONObject item = new JSONObject();
+                    item.put("selector", safeSelector);
+                    item.put("source", safeSource);
+                    item.put("fieldType", safeType);
+                    item.put("required", true);
+                    visualMappings.put(item);
+
+                    Toast.makeText(MainActivity.this,
+                            "Mapping যোগ হয়েছে: " + visualMappings.length(),
+                            Toast.LENGTH_SHORT).show();
+                } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
+        public void finishVisualMapping() {
+            runOnUiThread(() -> {
+                if (!isVisualTargetPage()) return;
+                pendingVisualResult = visualMappings;
+                visualMappingActive = false;
+                visualTargetHost = "";
+                visualTargetUrl = "";
+                webView.loadUrl(APP_URL);
+            });
+        }
+    }
+
+    private boolean isVisualTargetPage() {
+        if (!visualMappingActive || webView == null || webView.getUrl() == null) return false;
+        Uri current = Uri.parse(webView.getUrl());
+        String host = current.getHost() == null ? "" : current.getHost().toLowerCase();
+        return !visualTargetHost.isEmpty() && visualTargetHost.equals(host);
     }
 
     private boolean isTrustedAppPage() {
@@ -158,7 +291,13 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                applyPendingAutoFill();
+                if (isVisualTargetPage()) {
+                    injectVisualMappingPicker();
+                } else if (isTrustedAppPage()) {
+                    deliverVisualMappingResult();
+                } else {
+                    applyPendingAutoFill();
+                }
             }
         });
 
@@ -167,14 +306,67 @@ public class MainActivity extends Activity {
         webView.loadUrl(APP_URL);
     }
 
+
+    private void injectVisualMappingPicker() {
+        if (!isVisualTargetPage() || webView == null) return;
+        try {
+            StringBuilder opts = new StringBuilder("[");
+            for (int i = 0; i < visualSources.length(); i++) {
+                JSONObject s = visualSources.optJSONObject(i);
+                if (s == null) continue;
+                if (opts.length() > 1) opts.append(",");
+                opts.append("{value:")
+                    .append(JSONObject.quote(s.optString("value")))
+                    .append(",label:")
+                    .append(JSONObject.quote(s.optString("label")))
+                    .append("}");
+            }
+            opts.append("]");
+            String js =
+                "(function(){try{if(window.__smsVisualPickerInstalled)return;window.__smsVisualPickerInstalled=true;" +
+                "var sources=" + opts + ";var picked=null;" +
+                "var bar=document.createElement('div');bar.id='__smsVisualPickerBar';" +
+                "bar.style.cssText='position:fixed;z-index:2147483647;left:8px;right:8px;bottom:8px;background:#10243a;color:white;padding:12px;border-radius:12px;font:14px Arial;box-shadow:0 4px 20px #0008';" +
+                "bar.innerHTML='<div style=\"font-weight:bold;margin-bottom:8px\">Visual AutoFill Mapping — Form-এর ঘরে ক্লিক করুন</div><div id=\"__smsPickedLabel\" style=\"margin:6px 0;color:#dbeafe\">কোনো ঘর নির্বাচন করা হয়নি</div><select id=\"__smsSource\" style=\"width:100%;padding:9px;margin:4px 0\"></select><div style=\"display:flex;gap:8px;margin-top:8px\"><button id=\"__smsAdd\" style=\"flex:1;padding:10px\">Mapping যোগ করুন</button><button id=\"__smsFinish\" style=\"flex:1;padding:10px\">শেষ / Save-এ ফিরুন</button></div>';" +
+                "document.body.appendChild(bar);var sel=bar.querySelector('#__smsSource');" +
+                "sources.forEach(function(s){var o=document.createElement('option');o.value=s.value;o.textContent=s.label;sel.appendChild(o)});" +
+                "function cssEsc(v){if(window.CSS&&CSS.escape)return CSS.escape(v);return String(v).replace(/[^a-zA-Z0-9_-]/g,function(c){return '\\\\'+c})}" +
+                "function selectorFor(el){if(el.id){var q='#'+cssEsc(el.id);if(document.querySelectorAll(q).length===1)return q;}" +
+                "if(el.name){var q=el.tagName.toLowerCase()+'[name=\"'+String(el.name).replace(/\\\\/g,'\\\\\\\\').replace(/\"/g,'\\\\\"')+'\"]';if(document.querySelectorAll(q).length===1)return q;}" +
+                "var parts=[],n=el;while(n&&n.nodeType===1&&n!==document.body){var tag=n.tagName.toLowerCase(),i=1,p=n;while((p=p.previousElementSibling))if(p.tagName.toLowerCase()===tag)i++;parts.unshift(tag+':nth-of-type('+i+')');n=n.parentElement;}return 'body>'+parts.join('>');}" +
+                "function isField(el){return el&&(/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)||el.isContentEditable);}" +
+                "document.addEventListener('pointerdown',function(e){if(bar.contains(e.target))return;var el=e.target.closest&&e.target.closest('input,textarea,select,[contenteditable=\"true\"]');if(!isField(el))return;e.preventDefault();e.stopPropagation();picked=el;document.querySelectorAll('[data-sms-picked=\"1\"]').forEach(function(x){x.removeAttribute('data-sms-picked');x.style.outline=''});el.setAttribute('data-sms-picked','1');el.style.outline='3px solid #f59e0b';bar.querySelector('#__smsPickedLabel').textContent='নির্বাচিত: '+selectorFor(el)+' ('+el.tagName.toLowerCase()+')';},{capture:true});" +
+                "bar.querySelector('#__smsAdd').onclick=function(){if(!picked){alert('আগে Form-এর একটি ঘরে ক্লিক করুন');return;}var type=picked.tagName.toLowerCase()==='select'?'select':(picked.type||picked.tagName.toLowerCase());if(type==='')type='text';AndroidAutoFill.saveVisualMapping(selectorFor(picked),sel.value,type);};" +
+                "bar.querySelector('#__smsFinish').onclick=function(){AndroidAutoFill.finishVisualMapping();};" +
+                "}catch(e){console.log('Visual mapping error',e);}})();";
+            webView.evaluateJavascript(js, null);
+        } catch (Exception ignored) { }
+    }
+
+    private void deliverVisualMappingResult() {
+        if (pendingVisualResult == null || webView == null) return;
+        JSONArray result = pendingVisualResult;
+        pendingVisualResult = null;
+        String quoted = JSONObject.quote(result.toString());
+        webView.evaluateJavascript(
+                "(function(){if(window.receiveVisualMapping){window.receiveVisualMapping(" + quoted + ");}})();",
+                null);
+        Toast.makeText(this, "Visual Mapping ফিরে এসেছে। এখন Save Website চাপুন।",
+                Toast.LENGTH_LONG).show();
+    }
+
     private void applyPendingAutoFill() {
         final String payload = pendingAutoFillJson;
         if (payload == null || payload.isEmpty() || webView == null) return;
 
         // Never inject the payload back into the School Management origin.
         if (isTrustedAppPage()) return;
+        Uri current = Uri.parse(webView.getUrl() == null ? "" : webView.getUrl());
+        String currentHost = current.getHost() == null ? "" : current.getHost().toLowerCase();
+        if (pendingAutoFillHost.isEmpty() || !pendingAutoFillHost.equals(currentHost)) return;
 
         pendingAutoFillJson = "";
+        pendingAutoFillHost = "";
         String js =
                 "(function(){"
                 + "var rows=" + JSONObject.quote(payload) + ";"
@@ -234,7 +426,13 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
+        if (isVisualTargetPage()) {
+            pendingVisualResult = visualMappings;
+            visualMappingActive = false;
+            visualTargetHost = "";
+            visualTargetUrl = "";
+            webView.loadUrl(APP_URL);
+        } else if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
             super.onBackPressed();
