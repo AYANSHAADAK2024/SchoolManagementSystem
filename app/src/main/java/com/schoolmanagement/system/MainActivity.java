@@ -2,6 +2,7 @@ package com.schoolmanagement.system;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.Message;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -27,7 +28,6 @@ public class MainActivity extends Activity {
         setContentView(webView);
 
         WebSettings s = webView.getSettings();
-
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
@@ -40,16 +40,61 @@ public class MainActivity extends Activity {
 
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
+        cookieManager.setAcceptThirdPartyCookies(webView, true);
 
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onCreateWindow(
+                    WebView view,
+                    boolean isDialog,
+                    boolean isUserGesture,
+                    Message resultMsg) {
+
+                // Handle target="_blank" and window.open() links
+                final WebView popupWebView = new WebView(MainActivity.this);
+                WebSettings popupSettings = popupWebView.getSettings();
+                popupSettings.setJavaScriptEnabled(true);
+                popupSettings.setDomStorageEnabled(true);
+                popupSettings.setSupportMultipleWindows(true);
+                popupSettings.setJavaScriptCanOpenWindowsAutomatically(true);
+
+                popupWebView.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean shouldOverrideUrlLoading(
+                            WebView view, WebResourceRequest request) {
+                        openInMainWebView(request.getUrl().toString());
+                        return true;
+                    }
+
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                        openInMainWebView(url);
+                        return true;
+                    }
+
+                    @Override
+                    public void onPageStarted(WebView view, String url,
+                                              android.graphics.Bitmap favicon) {
+                        if (url != null && !"about:blank".equals(url)) {
+                            openInMainWebView(url);
+                            view.stopLoading();
+                        }
+                    }
+                });
+
+                WebView.WebViewTransport transport =
+                        (WebView.WebViewTransport) resultMsg.obj;
+                transport.setWebView(popupWebView);
+                resultMsg.sendToTarget();
+                return true;
+            }
+        });
 
         webView.setWebViewClient(new WebViewClient() {
-
             @Override
             public boolean shouldOverrideUrlLoading(
                     WebView view,
                     WebResourceRequest request) {
-
                 return routeUrl(request.getUrl().toString());
             }
 
@@ -57,25 +102,26 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(
                     WebView view,
                     String url) {
-
                 return routeUrl(url);
             }
         });
 
-        // Clear old page cache and history
         webView.clearCache(true);
         webView.clearHistory();
-
-        // Open the current deployed Web App URL
         webView.loadUrl(APP_URL);
+    }
+
+    private void openInMainWebView(String raw) {
+        if (webView != null && raw != null && !raw.isEmpty()
+                && !"about:blank".equals(raw)) {
+            runOnUiThread(() -> webView.loadUrl(raw));
+        }
     }
 
     private boolean routeUrl(String raw) {
         try {
             Uri u = Uri.parse(raw);
-            String scheme = u.getScheme() == null
-                    ? ""
-                    : u.getScheme();
+            String scheme = u.getScheme() == null ? "" : u.getScheme();
 
             if (scheme.equals("https") || scheme.equals("http")) {
                 webView.loadUrl(raw);
@@ -86,7 +132,6 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Intent.ACTION_VIEW, u));
                 return true;
             }
-
         } catch (Exception e) {
             Toast.makeText(
                     this,
@@ -94,7 +139,6 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT
             ).show();
         }
-
         return true;
     }
 
@@ -113,7 +157,6 @@ public class MainActivity extends Activity {
             webView.destroy();
             webView = null;
         }
-
         super.onDestroy();
     }
 }
