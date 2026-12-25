@@ -183,7 +183,13 @@ public class MainActivity extends Activity {
                 visualMappingActive = false;
                 visualTargetHost = "";
                 visualTargetUrl = "";
-                webView.loadUrl(APP_URL);
+                // Return to the exact Admin page already in WebView history.
+                // Reloading APP_URL resets the in-page Admin login/session state.
+                if (webView.canGoBack()) {
+                    webView.goBack();
+                } else {
+                    webView.loadUrl(APP_URL);
+                }
             });
         }
     }
@@ -431,7 +437,13 @@ public class MainActivity extends Activity {
             visualMappingActive = false;
             visualTargetHost = "";
             visualTargetUrl = "";
-            webView.loadUrl(APP_URL);
+            // Restore the previous School Management page instead of reloading
+            // APP_URL, which can send the Admin back to the login screen.
+            if (webView.canGoBack()) {
+                webView.goBack();
+            } else {
+                webView.loadUrl(APP_URL);
+            }
         } else if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
