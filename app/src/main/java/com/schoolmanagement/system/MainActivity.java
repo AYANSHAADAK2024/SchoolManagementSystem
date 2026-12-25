@@ -402,8 +402,12 @@ public class MainActivity extends Activity {
     }
 
     private void returnToAdminWebView() {
+        // Never reload APP_URL here: that starts a fresh login page and loses
+        // the in-memory Admin Dashboard session.
         if (adminWebView == null || rootLayout == null) {
-            if (webView != null) webView.loadUrl(APP_URL);
+            Toast.makeText(this,
+                    "Admin Dashboard-এর আগের পেজটি পাওয়া যায়নি। Login পেজ রিলোড করা হয়নি।",
+                    Toast.LENGTH_LONG).show();
             return;
         }
         if (externalWebView != null) {
@@ -544,7 +548,9 @@ public class MainActivity extends Activity {
             return;
         }
 
-        if (adminWebView != null && webView == externalWebView) {
+        // While the separate Website WebView is open, always restore the
+        // preserved Admin WebView. Do not depend on the mutable webView pointer.
+        if (adminWebView != null && externalWebView != null) {
             pendingVisualResult = visualMappings;
             visualMappingActive = false;
             visualTargetHost = "";
