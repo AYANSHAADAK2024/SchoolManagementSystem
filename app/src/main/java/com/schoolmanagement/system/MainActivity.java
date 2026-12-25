@@ -14,6 +14,7 @@ import android.widget.Toast;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
+import android.view.KeyEvent;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -430,25 +431,56 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    @Override
-    public void onBackPressed() {
+    // A single handler is used by both the Android navigation key and
+    // the framework back callback. It first navigates WebView history.
+    private void handleAndroidBack() {
+        if (webView == null) {
+            finish();
+            return;
+        }
+
         if (isVisualTargetPage()) {
             pendingVisualResult = visualMappings;
             visualMappingActive = false;
             visualTargetHost = "";
             visualTargetUrl = "";
-            // Restore the previous School Management page instead of reloading
-            // APP_URL, which can send the Admin back to the login screen.
             if (webView.canGoBack()) {
                 webView.goBack();
             } else {
                 webView.loadUrl(APP_URL);
             }
-        } else if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
+            return;
         }
+
+        if (webView.canGoBack()) {
+            webView.goBack();
+            return;
+        }
+
+        // Some portals change pages with JavaScript history.pushState(),
+        // which may not be exposed by WebView.canGoBack() on every Android build.
+        webView.evaluateJavascript(
+                "(function(){if(window.history && window.history.length > 1){window.history.back();return 'back';}return 'root';})()",
+                result -> {
+                    if ("\"root\"".equals(result)) {
+                        Toast.makeText(MainActivity.this,
+                                "এর আগের পৃষ্ঠা নেই", Toast.LENGTH_SHORT).show();
+                    }
+                });
+    }
+
+    @Override
+    public void onBackPressed() {
+        handleAndroidBack();
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            handleAndroidBack();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     @Override
