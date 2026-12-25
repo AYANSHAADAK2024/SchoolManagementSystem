@@ -113,6 +113,41 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void openWebsite(String targetUrl) {
+            runOnUiThread(() -> {
+                // Only the authenticated School Management page may request an external site.
+                if (!isTrustedAppPage()) return;
+                try {
+                    Uri target = Uri.parse(targetUrl);
+                    String scheme = target.getScheme() == null ? "" : target.getScheme().toLowerCase();
+                    String host = target.getHost() == null ? "" : target.getHost().toLowerCase();
+                    if (!"https".equals(scheme) || host.isEmpty()
+                            || host.equals("script.google.com")
+                            || host.endsWith(".googleusercontent.com")) {
+                        throw new IllegalArgumentException("Invalid target");
+                    }
+
+                    // A normal Open / Visit uses the same preserved-Admin-WebView
+                    // route as Visual Mapping, but does not enable the field picker.
+                    visualMappingActive = false;
+                    visualTargetHost = "";
+                    visualTargetUrl = "";
+                    visualMappings = new JSONArray();
+                    pendingVisualResult = null;
+
+                    if (adminWebView != null && externalWebView != null) {
+                        externalWebView.loadUrl(targetUrl);
+                    } else {
+                        openVisualWebsiteInSeparateView(targetUrl);
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this,
+                            "Website URL সঠিক নয়। HTTPS URL দিন।", Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void startVisualMapping(String targetUrl, String sourcesJson) {
             runOnUiThread(() -> {
                 if (!isTrustedAppPage()) return;
