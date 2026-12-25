@@ -14,7 +14,6 @@ import android.widget.Toast;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
-import android.view.KeyEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 
@@ -559,35 +558,15 @@ public class MainActivity extends Activity {
             return;
         }
 
-        if (webView.canGoBack()) {
-            webView.goBack();
-            return;
-        }
-
-        // Some portals change pages with JavaScript history.pushState(),
-        // which may not be exposed by WebView.canGoBack() on every Android build.
-        webView.evaluateJavascript(
-                "(function(){if(window.history && window.history.length > 1){window.history.back();return 'back';}return 'root';})()",
-                result -> {
-                    if ("\"root\"".equals(result)) {
-                        Toast.makeText(MainActivity.this,
-                                "এর আগের পৃষ্ঠা নেই", Toast.LENGTH_SHORT).show();
-                    }
-                });
+        // Do not navigate the preserved Admin WebView's browser history here.
+        // Apps Script may have redirect/history entries that lead back to the
+        // Admin Login page. The external Website Back action is handled above.
+        Toast.makeText(this, "Admin Dashboard খোলা আছে", Toast.LENGTH_SHORT).show();
     }
 
     @Override
     public void onBackPressed() {
         handleAndroidBack();
-    }
-
-    @Override
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            handleAndroidBack();
-            return true;
-        }
-        return super.onKeyDown(keyCode, event);
     }
 
     @Override
