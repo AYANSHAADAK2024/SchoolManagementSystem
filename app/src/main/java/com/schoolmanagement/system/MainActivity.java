@@ -15,6 +15,8 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.view.KeyEvent;
+import android.view.View;
+import android.widget.FrameLayout;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -25,6 +27,9 @@ public class MainActivity extends Activity {
             "https://script.google.com/macros/s/AKfycbxol54-pS-fLkaqb1JmzhVGdDe80D34-5FK5jp3R8F79K9-SbZFTXNSvIJC3Z2Fp5Fvbw/exec";
 
     private WebView webView;
+    private WebView adminWebView;
+    private WebView externalWebView;
+    private FrameLayout rootLayout;
     private volatile String pendingAutoFillJson = "";
     private volatile String pendingAutoFillHost = "";
     private boolean visualMappingActive = false;
@@ -133,7 +138,7 @@ public class MainActivity extends Activity {
                     visualTargetUrl = targetUrl;
                     visualMappingActive = true;
                     pendingVisualResult = null;
-                    webView.loadUrl(targetUrl);
+                    openVisualWebsiteInSeparateView(targetUrl);
                 } catch (Exception e) {
                     Toast.makeText(MainActivity.this,
                             "Visual Mapping শুরু করা যায়নি। Website URL ও Source পরীক্ষা করুন।",
@@ -184,13 +189,9 @@ public class MainActivity extends Activity {
                 visualMappingActive = false;
                 visualTargetHost = "";
                 visualTargetUrl = "";
-                // Return to the exact Admin page already in WebView history.
-                // Reloading APP_URL resets the in-page Admin login/session state.
-                if (webView.canGoBack()) {
-                    webView.goBack();
-                } else {
-                    webView.loadUrl(APP_URL);
-                }
+                // Keep the Admin WebView alive in the background and restore it
+                // without reloading, so its authenticated dashboard state survives.
+                returnToAdminWebView();
             });
         }
     }
@@ -214,8 +215,12 @@ public class MainActivity extends Activity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        rootLayout = new FrameLayout(this);
         webView = new WebView(this);
-        setContentView(webView);
+        rootLayout.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(rootLayout);
 
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
@@ -313,6 +318,106 @@ public class MainActivity extends Activity {
         webView.loadUrl(APP_URL);
     }
 
+
+    private void openVisualWebsiteInSeparateView(String targetUrl) {
+        if (webView == null || rootLayout == null) return;
+        // Preserve the authenticated School Management WebView exactly as it is.
+        adminWebView = webView;
+        adminWebView.setVisibility(View.GONE);
+
+        externalWebView = new WebView(this);
+        WebSettings settings = externalWebView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setSupportMultipleWindows(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setUseWideViewPort(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(externalWebView, true);
+        externalWebView.addJavascriptInterface(new AutoFillBridge(), "AndroidAutoFill");
+
+        externalWebView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog,
+                                          boolean isUserGesture, Message resultMsg) {
+                final WebView popup = new WebView(MainActivity.this);
+                WebSettings ps = popup.getSettings();
+                ps.setJavaScriptEnabled(true);
+                ps.setDomStorageEnabled(true);
+                ps.setSupportMultipleWindows(true);
+                ps.setJavaScriptCanOpenWindowsAutomatically(true);
+                popup.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                        openInMainWebView(req.getUrl().toString());
+                        return true;
+                    }
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                        openInMainWebView(url);
+                        return true;
+                    }
+                    @Override
+                    public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
+                        if (url != null && !"about:blank".equals(url)) {
+                            openInMainWebView(url);
+                            v.stopLoading();
+                        }
+                    }
+                });
+                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                transport.setWebView(popup);
+                resultMsg.sendToTarget();
+                return true;
+            }
+        });
+
+        externalWebView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return routeUrl(request.getUrl().toString());
+            }
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return routeUrl(url);
+            }
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (isVisualTargetPage()) injectVisualMappingPicker();
+                else applyPendingAutoFill();
+            }
+        });
+
+        rootLayout.addView(externalWebView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        webView = externalWebView;
+        webView.loadUrl(targetUrl);
+    }
+
+    private void returnToAdminWebView() {
+        if (adminWebView == null || rootLayout == null) {
+            if (webView != null) webView.loadUrl(APP_URL);
+            return;
+        }
+        if (externalWebView != null) {
+            rootLayout.removeView(externalWebView);
+            externalWebView.removeJavascriptInterface("AndroidAutoFill");
+            externalWebView.destroy();
+            externalWebView = null;
+        }
+        webView = adminWebView;
+        adminWebView = null;
+        webView.setVisibility(View.VISIBLE);
+        webView.bringToFront();
+        deliverVisualMappingResult();
+    }
 
     private void injectVisualMappingPicker() {
         if (!isVisualTargetPage() || webView == null) return;
@@ -439,16 +544,12 @@ public class MainActivity extends Activity {
             return;
         }
 
-        if (isVisualTargetPage()) {
+        if (adminWebView != null && webView == externalWebView) {
             pendingVisualResult = visualMappings;
             visualMappingActive = false;
             visualTargetHost = "";
             visualTargetUrl = "";
-            if (webView.canGoBack()) {
-                webView.goBack();
-            } else {
-                webView.loadUrl(APP_URL);
-            }
+            returnToAdminWebView();
             return;
         }
 
@@ -485,6 +586,16 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (externalWebView != null) {
+            externalWebView.removeJavascriptInterface("AndroidAutoFill");
+            externalWebView.destroy();
+            externalWebView = null;
+        }
+        if (adminWebView != null) {
+            adminWebView.removeJavascriptInterface("AndroidAutoFill");
+            adminWebView.destroy();
+            adminWebView = null;
+        }
         if (webView != null) {
             webView.removeJavascriptInterface("AndroidAutoFill");
             webView.destroy();
