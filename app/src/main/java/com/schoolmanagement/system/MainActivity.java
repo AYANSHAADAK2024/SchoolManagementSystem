@@ -221,8 +221,35 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void finishVisualMapping() {
             runOnUiThread(() -> {
-                if (!isVisualTargetPage()) return;
+                if (!visualMappingActive) {
+                    Toast.makeText(MainActivity.this,
+                            "Visual Mapping চালু নেই। আবার Visual Mapping শুরু করুন।",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (externalWebView == null || externalWebView.getUrl() == null) {
+                    Toast.makeText(MainActivity.this,
+                            "Website WebView পাওয়া যায়নি। Admin পেজে ফিরে যান।",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+
+                Uri current = Uri.parse(externalWebView.getUrl());
+                String scheme = current.getScheme() == null ? "" : current.getScheme().toLowerCase();
+                String host = current.getHost() == null ? "" : current.getHost().toLowerCase();
+                if (!"https".equals(scheme) || visualTargetHost.isEmpty()
+                        || !visualTargetHost.equals(host)) {
+                    Toast.makeText(MainActivity.this,
+                            "Website URL পরিবর্তিত হয়েছে। Mapping নিরাপত্তার কারণে পাঠানো হয়নি।",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+
                 pendingVisualResult = visualMappings;
+                Toast.makeText(MainActivity.this,
+                        pendingVisualResult.length() + "টি Mapping Admin Dashboard-এ পাঠানো হচ্ছে...",
+                        Toast.LENGTH_SHORT).show();
+
                 visualMappingActive = false;
                 visualTargetHost = "";
                 visualTargetUrl = "";
@@ -234,10 +261,17 @@ public class MainActivity extends Activity {
     }
 
     private boolean isVisualTargetPage() {
-        if (!visualMappingActive || webView == null || webView.getUrl() == null) return false;
-        Uri current = Uri.parse(webView.getUrl());
+        // Always validate against the dedicated external WebView. The mutable
+        // webView reference can change during navigation/redirects.
+        if (!visualMappingActive || externalWebView == null || externalWebView.getUrl() == null) {
+            return false;
+        }
+        Uri current = Uri.parse(externalWebView.getUrl());
+        String scheme = current.getScheme() == null ? "" : current.getScheme().toLowerCase();
         String host = current.getHost() == null ? "" : current.getHost().toLowerCase();
-        return !visualTargetHost.isEmpty() && visualTargetHost.equals(host);
+        return "https".equals(scheme)
+                && !visualTargetHost.isEmpty()
+                && visualTargetHost.equals(host);
     }
 
     private boolean isTrustedAppPage() {
@@ -461,7 +495,7 @@ public class MainActivity extends Activity {
     }
 
     private void injectVisualMappingPicker() {
-        if (!isVisualTargetPage() || webView == null) return;
+        if (!isVisualTargetPage() || externalWebView == null) return;
         try {
             StringBuilder opts = new StringBuilder("[");
             for (int i = 0; i < visualSources.length(); i++) {
@@ -493,8 +527,11 @@ public class MainActivity extends Activity {
                 "bar.querySelector('#__smsAdd').onclick=function(){if(!picked){alert('আগে Form-এর একটি ঘরে ক্লিক করুন');return;}var type=picked.tagName.toLowerCase()==='select'?'select':(picked.type||picked.tagName.toLowerCase());if(type==='')type='text';AndroidAutoFill.saveVisualMapping(selectorFor(picked),sel.value,type);};" +
                 "bar.querySelector('#__smsFinish').onclick=function(){AndroidAutoFill.finishVisualMapping();};" +
                 "}catch(e){console.log('Visual mapping error',e);}})();";
-            webView.evaluateJavascript(js, null);
-        } catch (Exception ignored) { }
+            externalWebView.evaluateJavascript(js, null);
+        } catch (Exception e) {
+            Toast.makeText(this, "Visual Mapping bar দেখানো যায়নি: " + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private void deliverVisualMappingResult() {
