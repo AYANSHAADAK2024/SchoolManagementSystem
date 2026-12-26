@@ -558,19 +558,19 @@ public class MainActivity extends Activity {
                     Toast.makeText(MainActivity.this,
                             "Visual Mapping ফিরে এসেছে। এখন Save Website চাপুন।",
                             Toast.LENGTH_LONG).show();
-                } else if (attempt < 20) {
+                } else if (attempt < 120) {
                     visualMappingHandler.postDelayed(
-                            () -> deliverVisualMappingResult(attempt + 1), 150);
+                            () -> deliverVisualMappingResult(attempt + 1), 250);
                 } else {
                     Toast.makeText(MainActivity.this,
-                            "Mapping Dashboard-এ পৌঁছায়নি। Dashboard প্রস্তুত হলে আবার চেষ্টা করুন।",
+                            "১৫ সেকেন্ড অপেক্ষার পরও Dashboard-এর receiveVisualMapping পাওয়া যায়নি। HTML পেজের JavaScript পরীক্ষা প্রয়োজন।",
                             Toast.LENGTH_LONG).show();
                 }
             });
         } catch (Exception e) {
-            if (attempt < 20) {
+            if (attempt < 120) {
                 visualMappingHandler.postDelayed(
-                        () -> deliverVisualMappingResult(attempt + 1), 150);
+                        () -> deliverVisualMappingResult(attempt + 1), 250);
             } else {
                 Toast.makeText(this,
                         "Visual Mapping পাঠানো যায়নি। Mapping অস্থায়ীভাবে রাখা হয়েছে।",
