@@ -538,42 +538,47 @@ public class MainActivity extends Activity {
         deliverVisualMappingResult(0);
     }
 
-    // The preserved Admin WebView may need a moment to become JavaScript-ready.
-    // Keep the pending mappings until the page confirms that it received them.
+    // Diagnose the exact Admin page state instead of silently retrying a missing callback.
     private void deliverVisualMappingResult(final int attempt) {
         if (pendingVisualResult == null || webView == null) return;
 
         final JSONArray result = pendingVisualResult;
         final String quoted = JSONObject.quote(result.toString());
         final String script =
-                "(function(){try{" +
-                "if(typeof window.receiveVisualMapping!=='function')return false;" +
-                "window.receiveVisualMapping(" + quoted + ");return true;" +
-                "}catch(e){return false;}})();";
+                "(function(){var info={ok:false,fn:typeof window.receiveVisualMapping," +
+                "url:String(location.href),ready:String(document.readyState)," +
+                "title:String(document.title)};" +
+                "try{if(typeof window.receiveVisualMapping!=='function')return JSON.stringify(info);" +
+                "window.receiveVisualMapping(" + quoted + ");info.ok=true;return JSON.stringify(info);" +
+                "}catch(e){info.error=String(e&&e.message||e);return JSON.stringify(info);}" +
+                "})();";
 
         try {
             webView.evaluateJavascript(script, value -> {
-                if ("true".equals(value)) {
+                String diagnostic = value == null ? "null" : value;
+                if (diagnostic.contains("\"ok\":true")) {
                     if (pendingVisualResult == result) pendingVisualResult = null;
                     Toast.makeText(MainActivity.this,
-                            "Visual Mapping ফিরে এসেছে। এখন Save Website চাপুন।",
+                            "Visual Mapping Dashboard-এ ফিরেছে। এখন Save Website চাপুন।",
                             Toast.LENGTH_LONG).show();
-                } else if (attempt < 120) {
+                } else if (attempt < 60) {
                     visualMappingHandler.postDelayed(
                             () -> deliverVisualMappingResult(attempt + 1), 250);
                 } else {
+                    String detail = diagnostic;
+                    if (detail.length() > 220) detail = detail.substring(0, 220);
                     Toast.makeText(MainActivity.this,
-                            "১৫ সেকেন্ড অপেক্ষার পরও Dashboard-এর receiveVisualMapping পাওয়া যায়নি। HTML পেজের JavaScript পরীক্ষা প্রয়োজন।",
+                            "Mapping callback সমস্যা: " + detail,
                             Toast.LENGTH_LONG).show();
                 }
             });
         } catch (Exception e) {
-            if (attempt < 120) {
+            if (attempt < 60) {
                 visualMappingHandler.postDelayed(
                         () -> deliverVisualMappingResult(attempt + 1), 250);
             } else {
                 Toast.makeText(this,
-                        "Visual Mapping পাঠানো যায়নি। Mapping অস্থায়ীভাবে রাখা হয়েছে।",
+                        "Dashboard JavaScript চালানো যায়নি: " + e.getMessage(),
                         Toast.LENGTH_LONG).show();
             }
         }
