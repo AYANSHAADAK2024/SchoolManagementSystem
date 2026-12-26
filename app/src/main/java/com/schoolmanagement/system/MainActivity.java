@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private JSONArray visualSources = new JSONArray();
     private JSONArray visualMappings = new JSONArray();
     private JSONArray pendingVisualResult = null;
+    private volatile String pendingVisualToken = "";
     private final Handler visualMappingHandler = new Handler(Looper.getMainLooper());
 
     private class AutoFillBridge {
@@ -137,6 +138,7 @@ public class MainActivity extends Activity {
                     visualTargetUrl = "";
                     visualMappings = new JSONArray();
                     pendingVisualResult = null;
+                    pendingVisualToken = "";
 
                     if (adminWebView != null && externalWebView != null) {
                         externalWebView.loadUrl(targetUrl);
@@ -175,6 +177,7 @@ public class MainActivity extends Activity {
                     visualTargetUrl = targetUrl;
                     visualMappingActive = true;
                     pendingVisualResult = null;
+                    pendingVisualToken = "";
                     openVisualWebsiteInSeparateView(targetUrl);
                 } catch (Exception e) {
                     Toast.makeText(MainActivity.this,
@@ -215,6 +218,20 @@ public class MainActivity extends Activity {
                             "Mapping যোগ হয়েছে: " + visualMappings.length(),
                             Toast.LENGTH_SHORT).show();
                 } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
+        public void visualMappingAck(String token, boolean ok, String detail) {
+            runOnUiThread(() -> {
+                if (token == null || !token.equals(pendingVisualToken)) return;
+                if (ok) {
+                    pendingVisualResult = null;
+                    pendingVisualToken = "";
+                    Toast.makeText(MainActivity.this,
+                            "Visual Mapping Dashboard-এ এসেছে। এখন Save Website চাপুন।",
+                            Toast.LENGTH_LONG).show();
+                }
             });
         }
 
@@ -535,50 +552,57 @@ public class MainActivity extends Activity {
     }
 
     private void deliverVisualMappingResult() {
+        if (pendingVisualToken.isEmpty()) {
+            pendingVisualToken = java.util.UUID.randomUUID().toString();
+        }
         deliverVisualMappingResult(0);
     }
 
-    // Diagnose the exact Admin page state instead of silently retrying a missing callback.
+    // Apps Script HtmlService content can be hosted in a cross-origin iframe.
+    // Send to the iframe with postMessage; its ACK is forwarded through the
+    // Android bridge instead of looking for the callback on the outer page.
     private void deliverVisualMappingResult(final int attempt) {
-        if (pendingVisualResult == null || webView == null) return;
+        if (pendingVisualResult == null || webView == null || pendingVisualToken.isEmpty()) return;
+        if (attempt > 20) {
+            Toast.makeText(this,
+                    "Mapping iframe থেকে নিশ্চিতকরণ আসেনি। Dashboard-এর iframe পরীক্ষা প্রয়োজন।",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
 
-        final JSONArray result = pendingVisualResult;
-        final String quoted = JSONObject.quote(result.toString());
+        final String token = pendingVisualToken;
+        final String tokenJs = JSONObject.quote(token);
+        final String payload = JSONObject.quote(pendingVisualResult.toString());
         final String script =
-                "(function(){var info={ok:false,fn:typeof window.receiveVisualMapping," +
-                "url:String(location.href),ready:String(document.readyState)," +
-                "title:String(document.title)};" +
-                "try{if(typeof window.receiveVisualMapping!=='function')return JSON.stringify(info);" +
-                "window.receiveVisualMapping(" + quoted + ");info.ok=true;return JSON.stringify(info);" +
-                "}catch(e){info.error=String(e&&e.message||e);return JSON.stringify(info);}" +
-                "})();";
+                "(function(){try{" +
+                "var token=" + tokenJs + ",payload=" + payload + ";" +
+                "window.__smsVisualPendingToken=token;" +
+                "if(!window.__smsVisualAckListener){window.__smsVisualAckListener=function(event){" +
+                "var d=event.data;if(!d||d.type!=='SMS_VISUAL_MAPPING_ACK'||d.token!==window.__smsVisualPendingToken)return;" +
+                "if(window.AndroidAutoFill&&typeof window.AndroidAutoFill.visualMappingAck==='function')" +
+                "window.AndroidAutoFill.visualMappingAck(d.token,!!d.ok,String(d.detail||''));" +
+                "};window.addEventListener('message',window.__smsVisualAckListener);}" +
+                "var frames=0,iframes=document.querySelectorAll('iframe');" +
+                "for(var i=0;i<iframes.length;i++){try{iframes[i].contentWindow.postMessage({" +
+                "type:'SMS_VISUAL_MAPPING_RESULT',token:token,payload:payload},'*');frames++;}catch(e){}}" +
+                "return JSON.stringify({sent:frames,url:String(location.href),ready:String(document.readyState)});" +
+                "}catch(e){return JSON.stringify({error:String(e&&e.message||e)});}})();";
 
         try {
             webView.evaluateJavascript(script, value -> {
-                String diagnostic = value == null ? "null" : value;
-                if (diagnostic.contains("\"ok\":true")) {
-                    if (pendingVisualResult == result) pendingVisualResult = null;
-                    Toast.makeText(MainActivity.this,
-                            "Visual Mapping Dashboard-এ ফিরেছে। এখন Save Website চাপুন।",
-                            Toast.LENGTH_LONG).show();
-                } else if (attempt < 60) {
+                if (pendingVisualResult == null || !token.equals(pendingVisualToken)) return;
+                if (attempt < 20) {
                     visualMappingHandler.postDelayed(
-                            () -> deliverVisualMappingResult(attempt + 1), 250);
-                } else {
-                    String detail = diagnostic;
-                    if (detail.length() > 220) detail = detail.substring(0, 220);
-                    Toast.makeText(MainActivity.this,
-                            "Mapping callback সমস্যা: " + detail,
-                            Toast.LENGTH_LONG).show();
+                            () -> deliverVisualMappingResult(attempt + 1), 500);
                 }
             });
         } catch (Exception e) {
-            if (attempt < 60) {
+            if (attempt < 20) {
                 visualMappingHandler.postDelayed(
-                        () -> deliverVisualMappingResult(attempt + 1), 250);
+                        () -> deliverVisualMappingResult(attempt + 1), 500);
             } else {
                 Toast.makeText(this,
-                        "Dashboard JavaScript চালানো যায়নি: " + e.getMessage(),
+                        "Mapping পাঠাতে সমস্যা: " + e.getMessage(),
                         Toast.LENGTH_LONG).show();
             }
         }
