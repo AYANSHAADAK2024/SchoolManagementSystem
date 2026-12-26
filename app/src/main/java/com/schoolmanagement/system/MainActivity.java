@@ -2,6 +2,8 @@ package com.schoolmanagement.system;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -37,6 +39,7 @@ public class MainActivity extends Activity {
     private JSONArray visualSources = new JSONArray();
     private JSONArray visualMappings = new JSONArray();
     private JSONArray pendingVisualResult = null;
+    private final Handler visualMappingHandler = new Handler(Looper.getMainLooper());
 
     private class AutoFillBridge {
         @JavascriptInterface
@@ -495,15 +498,48 @@ public class MainActivity extends Activity {
     }
 
     private void deliverVisualMappingResult() {
+        deliverVisualMappingResult(0);
+    }
+
+    // The preserved Admin WebView may need a moment to become JavaScript-ready.
+    // Keep the pending mappings until the page confirms that it received them.
+    private void deliverVisualMappingResult(final int attempt) {
         if (pendingVisualResult == null || webView == null) return;
-        JSONArray result = pendingVisualResult;
-        pendingVisualResult = null;
-        String quoted = JSONObject.quote(result.toString());
-        webView.evaluateJavascript(
-                "(function(){if(window.receiveVisualMapping){window.receiveVisualMapping(" + quoted + ");}})();",
-                null);
-        Toast.makeText(this, "Visual Mapping ফিরে এসেছে। এখন Save Website চাপুন।",
-                Toast.LENGTH_LONG).show();
+
+        final JSONArray result = pendingVisualResult;
+        final String quoted = JSONObject.quote(result.toString());
+        final String script =
+                "(function(){try{" +
+                "if(typeof window.receiveVisualMapping!=='function')return false;" +
+                "window.receiveVisualMapping(" + quoted + ");return true;" +
+                "}catch(e){return false;}})();";
+
+        try {
+            webView.evaluateJavascript(script, value -> {
+                if ("true".equals(value)) {
+                    if (pendingVisualResult == result) pendingVisualResult = null;
+                    Toast.makeText(MainActivity.this,
+                            "Visual Mapping ফিরে এসেছে। এখন Save Website চাপুন।",
+                            Toast.LENGTH_LONG).show();
+                } else if (attempt < 20) {
+                    visualMappingHandler.postDelayed(
+                            () -> deliverVisualMappingResult(attempt + 1), 150);
+                } else {
+                    Toast.makeText(MainActivity.this,
+                            "Mapping Dashboard-এ পৌঁছায়নি। Dashboard প্রস্তুত হলে আবার চেষ্টা করুন।",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        } catch (Exception e) {
+            if (attempt < 20) {
+                visualMappingHandler.postDelayed(
+                        () -> deliverVisualMappingResult(attempt + 1), 150);
+            } else {
+                Toast.makeText(this,
+                        "Visual Mapping পাঠানো যায়নি। Mapping অস্থায়ীভাবে রাখা হয়েছে।",
+                        Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     private void applyPendingAutoFill() {
